@@ -135,6 +135,31 @@ class MetaGraph
         ));
     }
 
+    /**
+     * Carica una foto per l'esempio di un template (Resumable Upload API):
+     * Meta vuole un "handle", non un indirizzo.
+     */
+    public function uploadHeaderImage(string $bytes, string $mimeType, string $token): string
+    {
+        $session = $this->ok(Http::withToken($token)->acceptJson()->timeout(15)
+            ->post($this->url(config('whatsapp.app_id') . '/uploads') . '?' . http_build_query([
+                'file_name' => 'promo.' . ($mimeType === 'image/png' ? 'png' : 'jpg'),
+                'file_length' => strlen($bytes),
+                'file_type' => $mimeType,
+            ])), 'avvio del caricamento della foto');
+
+        $uploaded = $this->ok(Http::withHeaders(['Authorization' => 'OAuth ' . $token, 'file_offset' => '0'])
+            ->acceptJson()->timeout(60)
+            ->withBody($bytes, $mimeType)
+            ->post($this->url((string) ($session['id'] ?? ''))), 'caricamento della foto');
+
+        if (empty($uploaded['h'])) {
+            throw new MetaGraphException('Errore Meta durante il caricamento della foto: nessun riferimento restituito.');
+        }
+
+        return (string) $uploaded['h'];
+    }
+
     /** Un template ancora in attesa che si sostituisce: si toglie da Meta, se c'è. */
     public function deleteTemplate(string $wabaId, string $name, ?string $metaId, string $token): void
     {

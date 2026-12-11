@@ -50,8 +50,15 @@ class WaAccount extends Model
         return $this->belongsTo(Tenant::class);
     }
 
+    /** Le versioni del promemoria (i messaggi promozionali stanno a parte). */
     public function templates()
     {
-        return $this->hasMany(WaTemplate::class);
+        return $this->hasMany(WaTemplate::class)->where('kind', WaTemplate::KIND_REMINDER);
+    }
+
+    /** I messaggi promozionali delle campagne del ristorante. */
+    public function marketingTemplates()
+    {
+        return $this->hasMany(WaTemplate::class)->where('kind', WaTemplate::KIND_MARKETING);
     }
 }

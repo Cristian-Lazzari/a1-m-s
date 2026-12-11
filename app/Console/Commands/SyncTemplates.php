@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\WaAccount;
 use App\Models\WaTemplate;
+use App\Services\Whatsapp\MarketingTemplateManager;
 use App\Services\Whatsapp\TemplateManager;
 use Illuminate\Console\Command;
 
@@ -19,16 +20,27 @@ class SyncTemplates extends Command
 
     protected $description = 'Allinea lo stato dei template del promemoria con Meta';
 
-    public function handle(TemplateManager $templates): int
+    public function handle(TemplateManager $templates, MarketingTemplateManager $marketing): int
     {
         $accounts = WaAccount::query()
             ->where('status', WaAccount::STATUS_ACTIVE)
-            ->when(! $this->option('all'), fn ($q) => $q->whereHas('templates', fn ($t) => $t->where('status', WaTemplate::PENDING)))
+            ->when(! $this->option('all'), fn ($q) => $q->where(fn ($q) => $q
+                ->whereHas('templates', fn ($t) => $t->where('status', WaTemplate::PENDING))
+                ->orWhereHas('marketingTemplates', fn ($t) => $t->where('status', WaTemplate::PENDING))))
             ->get();
 
         foreach ($accounts as $account) {
             try {
                 $templates->sync($account);
+
+                if ($account->marketingTemplates()->where('status', WaTemplate::PENDING)->exists()) {
+                    $pending = $account->marketingTemplates()->where('status', WaTemplate::PENDING)->pluck('id');
+                    $marketing->sync($account);
+
+                    if ($account->marketingTemplates()->whereIn('id', $pending)->where('status', '!=', WaTemplate::PENDING)->exists()) {
+                        $marketing->notify($account, queue: true);
+                    }
+                }
                 $this->line("ok  {$account->display_phone} ({$account->templates()->count()} versioni)");
             } catch (\Throwable $e) {
                 $this->error("err {$account->display_phone}: {$e->getMessage()}");

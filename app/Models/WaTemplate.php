@@ -5,7 +5,9 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 
 /**
- * Una versione del modello del promemoria su un numero di un ristorante.
+ * Un modello di messaggio approvato da Meta su un numero di un ristorante:
+ * una versione del promemoria (kind = reminder) o un messaggio promozionale
+ * delle campagne (kind = marketing).
  */
 class WaTemplate extends Model
 {
@@ -15,14 +17,19 @@ class WaTemplate extends Model
     /** Sostituita da una versione più nuova prima di essere approvata. */
     public const SUPERSEDED = 'SUPERSEDED';
 
+    public const KIND_REMINDER = 'reminder';
+    public const KIND_MARKETING = 'marketing';
+
     protected $fillable = [
         'wa_account_id',
+        'kind',
         'name',
         'language',
         'meta_id',
         'status',
         'category',
         'body',
+        'header',
         'params',
         'buttons',
         'reason',
@@ -31,6 +38,7 @@ class WaTemplate extends Model
 
     protected $casts = [
         'params' => 'array',
+        'header' => 'array',
         'buttons' => 'array',
         'current' => 'boolean',
     ];
@@ -45,6 +53,8 @@ class WaTemplate extends Model
     {
         return [
             'name' => $this->name,
+            'kind' => $this->kind ?? self::KIND_REMINDER,
+            'header' => $this->header,
             'language' => $this->language,
             'status' => $this->status,
             'category' => $this->category,

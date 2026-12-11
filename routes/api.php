@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\V1\AccountController;
+use App\Http\Controllers\Api\V1\MarketingTemplateController;
 use App\Http\Controllers\Api\V1\MessageController;
 use App\Http\Controllers\Api\V1\TemplateController;
 use Illuminate\Support\Facades\Route;
@@ -12,4 +13,7 @@ Route::prefix('v1')->middleware('tenant')->group(function () {
     Route::post('onboarding-links', [AccountController::class, 'onboardingLink'])->name('api.v1.onboarding-links.store');
     Route::get('templates', [TemplateController::class, 'index'])->name('api.v1.templates.index');
     Route::post('templates', [TemplateController::class, 'store'])->name('api.v1.templates.store');
+    Route::get('marketing-templates', [MarketingTemplateController::class, 'index'])->name('api.v1.marketing-templates.index');
+    Route::post('marketing-templates', [MarketingTemplateController::class, 'store'])->name('api.v1.marketing-templates.store');
+    Route::delete('marketing-templates/{name}', [MarketingTemplateController::class, 'destroy'])->name('api.v1.marketing-templates.destroy');
 });

@@ -104,9 +104,13 @@ class TemplateManager
     /** Uno stato nuovo da Meta (webhook). Restituisce la consegna al gestionale, se serve. */
     public function applyStatus(WaTemplate $template, string $status, ?string $category = null, ?string $reason = null): ?WaDelivery
     {
-        return $this->updateStatus($template, $status, $category, $reason)
-            ? $this->notify($template->account, queue: true)
-            : null;
+        if (! $this->updateStatus($template, $status, $category, $reason)) {
+            return null;
+        }
+
+        return $template->kind === WaTemplate::KIND_MARKETING
+            ? app(MarketingTemplateManager::class)->notify($template->account, queue: true)
+            : $this->notify($template->account, queue: true);
     }
 
     /** true se è cambiato qualcosa. */
@@ -122,7 +126,9 @@ class TemplateManager
             'status' => $status,
             'category' => $category ? strtoupper($category) : null,
         ]));
-        $template->reason = $status === WaTemplate::REJECTED ? $this->reasonText($reason) : null;
+        $template->reason = $status === WaTemplate::REJECTED
+            ? ($template->kind === WaTemplate::KIND_MARKETING ? MarketingTemplate::reasonText($reason) : $this->reasonText($reason))
+            : null;
 
         if (! $template->isDirty()) {
             return false;
@@ -210,7 +216,8 @@ class TemplateManager
     /** Approvata la versione più nuova di una lingua: prende il posto di quella in uso. */
     private function settle(WaTemplate $template): void
     {
-        if ($template->status !== WaTemplate::APPROVED || $template->current) {
+        // I messaggi promozionali non hanno una "versione in uso": ognuno vale per sé.
+        if ($template->kind === WaTemplate::KIND_MARKETING || $template->status !== WaTemplate::APPROVED || $template->current) {
             return;
         }
 
