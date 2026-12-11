@@ -54,6 +54,7 @@
                             <span class="muted">non collegato</span>
                         @elseif ($account->status === 'active')
                             <span class="ok">{{ $account->display_phone }}</span>
+                            @if ($account->coexistence)<br><span class="muted">anche su app WhatsApp Business</span>@endif
                         @else
                             <span class="warn">{{ $account->status }}</span>
                             @if ($account->last_error)<br><span class="muted">{{ \Illuminate\Support\Str::limit($account->last_error, 120) }}</span>@endif

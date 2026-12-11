@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Tenant;
 use App\Models\WaAccount;
 use App\Services\Tenants\DeliveryService;
+use App\Services\WaFailureAlertService;
 use App\Services\Whatsapp\MetaGraph;
 use App\Services\Whatsapp\OnboardingLinks;
 use App\Services\Whatsapp\TemplateManager;
@@ -67,6 +68,9 @@ class OnboardingController extends Controller
             'waba_id' => ['required', 'string', 'regex:/^\d{1,32}$/'],
             'phone_number_id' => ['required', 'string', 'regex:/^\d{1,32}$/'],
             'business_id' => ['nullable', 'string', 'regex:/^\d{1,32}$/'],
+            // Il popup ha chiuso con FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING:
+            // il numero resta anche nell'app WhatsApp Business (coexistence).
+            'business_app' => ['nullable', 'boolean'],
         ]);
 
         $account = WaAccount::where('phone_number_id', $data['phone_number_id'])->first();
@@ -88,18 +92,39 @@ class OnboardingController extends Controller
                     'token' => $token,
                     'status' => WaAccount::STATUS_PENDING,
                     'last_error' => null,
+                    'disconnected_at' => null,
+                    'disconnect_reason' => null,
+                    'contacts_sync_request_id' => null,
+                    'history_sync_request_id' => null,
+                    'sync_error' => null,
                 ],
             );
 
             $meta->subscribeApp($account->waba_id, $token);
 
-            // Il PIN è la verifica in due passaggi del numero: si genera una
-            // volta e si conserva, serve di nuovo se il numero va ri-registrato.
-            $pin = $account->pin ?: str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
-            $account->update(['pin' => $pin]);
-            $meta->registerPhone($account->phone_number_id, $pin, $token);
+            $info = $meta->phoneInfo($account->phone_number_id, $token);
+            $coexistence = (bool) ($data['business_app'] ?? false) || $info['is_on_biz_app'];
 
-            $account->update($meta->phoneInfo($account->phone_number_id, $token));
+            $account->update([
+                'display_phone' => $info['display_phone'],
+                'verified_name' => $info['verified_name'],
+                'coexistence' => $coexistence,
+            ]);
+
+            if (! $coexistence) {
+                // Il PIN è la verifica in due passaggi del numero: si genera una
+                // volta e si conserva, serve di nuovo se il numero va ri-registrato.
+                // Un numero dell'app WhatsApp Business è già registrato: niente PIN.
+                $pin = $account->pin ?: str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+                $account->update(['pin' => $pin]);
+                $meta->registerPhone($account->phone_number_id, $pin, $token);
+            }
+
+            // Subito, prima dei template: se qualcosa dopo va storto, la
+            // sincronizzazione obbligatoria è comunque partita.
+            if ($coexistence) {
+                $this->syncBusinessApp($account, $meta, $tenant);
+            }
 
             $templates->createDefaults($account);
 
@@ -129,7 +154,44 @@ class OnboardingController extends Controller
             'ok' => true,
             'display_phone' => $account->display_phone,
             'verified_name' => $account->verified_name,
+            'coexistence' => $account->coexistence,
             'return' => $link['return'] ?? null,
         ]);
+    }
+
+    /**
+     * Numero dell'app WhatsApp Business: contatti e cronologia vanno chiesti a
+     * Meta una volta, entro 24 ore, altrimenti il numero viene scollegato.
+     * L'hub non li usa (arrivano via webhook e si ignorano), ma la chiamata è
+     * obbligatoria. Se fallisce il collegamento resta valido: si avvisa noi.
+     */
+    private function syncBusinessApp(WaAccount $account, MetaGraph $meta, Tenant $tenant): void
+    {
+        $errors = [];
+
+        foreach (['smb_app_state_sync' => 'contacts_sync_request_id', 'history' => 'history_sync_request_id'] as $type => $column) {
+            try {
+                $account->update([$column => $meta->syncAppData($account->phone_number_id, $type, $account->token) ?? 'ok']);
+            } catch (\Throwable $e) {
+                $errors[] = $e->getMessage();
+            }
+        }
+
+        $account->update(['sync_error' => $errors ? implode(' | ', $errors) : null]);
+
+        if ($errors) {
+            Log::error('(WA Onboarding) Sincronizzazione coexistence non riuscita', [
+                'tenant_id' => $tenant->id,
+                'phone_number_id' => $account->phone_number_id,
+                'errors' => $errors,
+            ]);
+
+            app(WaFailureAlertService::class)->notify('wa_coexistence_sync', [
+                'tenant' => $tenant,
+                'error_type' => 'smb_app_data',
+                'message' => 'Sincronizzazione del numero non riuscita: va rifatta entro 24 ore dal collegamento o Meta scollega il numero. ' . implode(' | ', $errors),
+                'resource' => ['phone_number_id' => $account->phone_number_id],
+            ]);
+        }
     }
 }

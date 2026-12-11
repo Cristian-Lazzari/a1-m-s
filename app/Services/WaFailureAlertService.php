@@ -86,6 +86,8 @@ class WaFailureAlertService
             'wa_delivery'        => 'WA Consegna fallita',
             'wa_delivery_failed' => 'WA Evento non consegnato al ristorante',
             'wa_webhook'         => 'WA Webhook non lavorato',
+            'wa_account_disconnected' => 'WA Numero del ristorante scollegato',
+            'wa_coexistence_sync'     => 'WA Sincronizzazione app Business non riuscita',
             default          => ucfirst(str_replace('_', ' ', $flow)),
         };
     }

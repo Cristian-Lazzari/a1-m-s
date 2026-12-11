@@ -49,17 +49,39 @@ class MetaGraph
         ]), 'registrazione del numero');
     }
 
-    /** @return array{display_phone: ?string, verified_name: ?string} */
+    /**
+     * is_on_biz_app = il numero è anche nell'app WhatsApp Business (coexistence):
+     * è già registrato e non va passato da /register.
+     *
+     * @return array{display_phone: ?string, verified_name: ?string, is_on_biz_app: bool}
+     */
     public function phoneInfo(string $phoneNumberId, string $token): array
     {
         $json = $this->ok(Http::withToken($token)->acceptJson()->timeout(15)->get($this->url($phoneNumberId), [
-            'fields' => 'display_phone_number,verified_name',
+            'fields' => 'display_phone_number,verified_name,is_on_biz_app,platform_type',
         ]), 'lettura del numero');
 
         return [
             'display_phone' => $json['display_phone_number'] ?? null,
             'verified_name' => $json['verified_name'] ?? null,
+            'is_on_biz_app' => (bool) ($json['is_on_biz_app'] ?? false),
         ];
+    }
+
+    /**
+     * Sincronizzazione di un numero in coexistence: "smb_app_state_sync"
+     * (contatti) e poi "history" (cronologia). Ognuna si fa una volta sola,
+     * entro 24 ore dal collegamento, altrimenti Meta scollega il numero.
+     * I dati arrivano dopo, via webhook; qui torna solo il request_id.
+     */
+    public function syncAppData(string $phoneNumberId, string $syncType, string $token): ?string
+    {
+        $json = $this->ok(Http::withToken($token)->acceptJson()->timeout(20)->post($this->url($phoneNumberId . '/smb_app_data'), [
+            'messaging_product' => 'whatsapp',
+            'sync_type' => $syncType,
+        ]), 'sincronizzazione ' . $syncType);
+
+        return isset($json['request_id']) ? (string) $json['request_id'] : null;
     }
 
     /**

@@ -17,6 +17,8 @@
         .sub { color: var(--soft); margin: 0 0 20px; }
         ol { padding-left: 1.2rem; margin: 0 0 20px; }
         li { margin-bottom: 8px; }
+        li ul { padding-left: 1.1rem; margin: 6px 0 0; color: var(--soft); }
+        li li { margin-bottom: 4px; }
         .state { border: 1px solid var(--rule); border-radius: 12px; padding: 12px 14px; margin-bottom: 20px; }
         .state--error { border-color: var(--warn); color: var(--warn); }
         button, .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; padding: 14px 18px; border: 0; border-radius: 12px; background: var(--accent); color: var(--accent-ink); font: inherit; font-weight: 600; cursor: pointer; text-decoration: none; }
@@ -30,17 +32,27 @@
 <body>
 <main>
     <h1>Collega il WhatsApp di {{ $tenant->name }}</h1>
-    <p class="sub">Da questo numero i clienti riceveranno il promemoria della prenotazione e potranno disdire con un tocco.</p>
+    <p class="sub">Da questo numero i clienti riceveranno il promemoria della prenotazione e potranno disdire con un tocco. Puoi usare il numero WhatsApp Business di sempre: continui a scrivere ai clienti dall'app come oggi.</p>
 
     @if ($account && $account->status === 'active')
         <div class="state">Numero già collegato: <strong>{{ $account->display_phone }}</strong>. Puoi ricollegarlo o collegarne un altro.</div>
+    @elseif ($account && $account->status === 'disconnected')
+        <div class="state state--error">{{ $account->last_error ?: 'Il numero è stato scollegato da WhatsApp.' }}</div>
     @elseif ($account && $account->status === 'error')
         <div class="state state--error">L'ultimo tentativo non è andato a buon fine: {{ $account->last_error }}</div>
     @endif
 
     <ol>
-        <li>Tieni a portata di mano il telefono del numero da collegare: arriverà un codice via SMS o con una chiamata (va bene anche il fisso del locale).</li>
-        <li>Il numero <strong>non deve essere attivo</strong> nell'app WhatsApp o WhatsApp Business. Se lo è, elimina prima l'account dall'app.</li>
+        <li>Tieni a portata di mano il telefono con il numero del locale.</li>
+        <li><strong>Se il numero è già sull'app WhatsApp Business</strong> (versione 2.24.17 o successiva), lascialo lì: durante il collegamento ti verrà chiesto di confermare dall'app con un codice QR. Con questa scelta:
+            <ul>
+                <li>apri l'app WhatsApp Business almeno <strong>una volta ogni 14 giorni</strong>, altrimenti WhatsApp scollega il numero e i promemoria si fermano;</li>
+                <li>dopo il collegamento i dispositivi collegati (computer, tablet) vanno ricollegati; WhatsApp per Windows non è supportato, usa WhatsApp Web dal browser;</li>
+                <li>le liste broadcast restano in sola lettura e i messaggi effimeri non sono disponibili;</li>
+                <li>i messaggi che scrivi tu dall'app restano gratuiti.</li>
+            </ul>
+        </li>
+        <li><strong>Se usi un numero nuovo</strong> (va bene anche il fisso del locale), non deve essere attivo su nessuna app WhatsApp: arriverà un codice via SMS o con una chiamata.</li>
         <li>Accedi con Facebook, scegli o crea l'account aziendale del locale e inserisci il nome che i clienti vedranno.</li>
         <li>Alla fine aggiungi un metodo di pagamento in WhatsApp Manager: Meta addebita lì i promemoria (pochi centesimi l'uno).</li>
     </ol>
@@ -66,7 +78,8 @@
 
     // I dati del numero arrivano dal popup con un postMessage, il codice dal
     // callback di FB.login: si manda tutto al server quando ci sono entrambi.
-    const signup = { code: null, info: null, sent: false };
+    // businessApp: il numero resta nell'app WhatsApp Business (coexistence).
+    const signup = { code: null, info: null, businessApp: false, sent: false };
     const result = document.getElementById('result');
     const button = document.getElementById('connect');
 
@@ -79,8 +92,15 @@
         try { data = JSON.parse(event.data); } catch (e) { return; }
         if (data.type !== 'WA_EMBEDDED_SIGNUP') return;
 
+        // FINISH = numero nuovo; FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING = numero
+        // già nell'app WhatsApp Business, che resta lì (coexistence).
         if (String(data.event).startsWith('FINISH')) {
             signup.info = data.data || {};
+            signup.businessApp = data.event === 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING' || signup.info.is_on_biz_app === true;
+            // Dalla v5 di Embedded Signup il WABA arriva in messaging_account_ids.
+            if (!signup.info.waba_id && Array.isArray(signup.info.messaging_account_ids)) {
+                signup.info.waba_id = signup.info.messaging_account_ids[0];
+            }
             submit();
         } else if (data.event === 'CANCEL') {
             button.disabled = false;
@@ -99,7 +119,9 @@
             return;
         }
         signup.sent = true;
-        show('Sto attivando il numero e creando il messaggio di promemoria…');
+        show(signup.businessApp
+            ? 'Sto collegando il numero dell\'app WhatsApp Business e creando il messaggio di promemoria… Tieni aperta l\'app sul telefono.'
+            : 'Sto attivando il numero e creando il messaggio di promemoria…');
 
         try {
             const response = await fetch(@json(route('whatsapp.connect.complete')), {
@@ -114,12 +136,14 @@
                     waba_id: signup.info.waba_id,
                     phone_number_id: signup.info.phone_number_id,
                     business_id: signup.info.business_id || null,
+                    business_app: signup.businessApp,
                 }),
             });
             const json = await response.json();
 
             if (json.ok) {
-                show('✅ Numero <strong>' + escape(json.display_phone) + '</strong> collegato. Il messaggio di promemoria è in approvazione da Meta (di solito pochi minuti). Ricorda di aggiungere il metodo di pagamento in WhatsApp Manager, poi accendi i promemoria dal gestionale.', 'ok');
+                show('✅ Numero <strong>' + escape(json.display_phone) + '</strong> collegato. Il messaggio di promemoria è in approvazione da Meta (di solito pochi minuti). Ricorda di aggiungere il metodo di pagamento in WhatsApp Manager, poi accendi i promemoria dal gestionale.'
+                    + (json.coexistence ? '<br><br>Continui a usare l\'app WhatsApp Business come sempre: aprila almeno una volta ogni 14 giorni e ricollega i dispositivi collegati (computer, tablet).' : ''), 'ok');
             } else {
                 show('Collegamento non completato: ' + escape(json.error || json.message), 'err');
                 button.disabled = false;
@@ -134,7 +158,7 @@
 
     button.addEventListener('click', () => {
         button.disabled = true;
-        signup.code = null; signup.info = null; signup.sent = false;
+        signup.code = null; signup.info = null; signup.businessApp = false; signup.sent = false;
         result.innerHTML = '';
 
         FB.login((response) => {
@@ -150,8 +174,10 @@
             response_type: 'code',
             override_default_response_type: true,
             // v4: prodotti e permessi stanno nella configurazione di Facebook Login
-            // for Business (META_ES_CONFIG_ID); qui niente versione né sessionInfoVersion.
-            extras: { setup: {} },
+            // for Business (META_ES_CONFIG_ID). featureType abilita i numeri già
+            // attivi sull'app WhatsApp Business (coexistence); sessionInfoVersion
+            // in v4 è ignorato (sempre 3), lo si passa come negli esempi di Meta.
+            extras: { setup: {}, featureType: 'whatsapp_business_app_onboarding', sessionInfoVersion: '3' },
         });
     });
 </script>
