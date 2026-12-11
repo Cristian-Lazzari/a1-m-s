@@ -41,7 +41,7 @@ class WebhookProcessor
         'BUSINESS_DOWNGRADE' => "il numero è passato all'app WhatsApp normale (non Business)",
         'CHANGE_NUMBER' => 'il numero è stato cambiato nell\'app WhatsApp Business',
         'USER_RE_REGISTERED' => 'il numero è stato registrato di nuovo su un altro telefono',
-        'PARTNER_REMOVED' => 'il collegamento con Future Plus è stato rimosso',
+        'PARTNER_REMOVED' => 'il collegamento con il gestionale è stato rimosso',
         'ACCOUNT_OFFBOARDED' => 'il numero è stato spostato o registrato di nuovo su un altro telefono',
     ];
 
