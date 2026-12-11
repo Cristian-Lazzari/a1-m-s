@@ -24,6 +24,28 @@ use Illuminate\Support\Facades\Log;
  */
 class WebhookProcessor
 {
+    /**
+     * Webhook dei numeri in coexistence (app WhatsApp Business): messaggi
+     * scritti dal ristoratore dall'app, cronologia e contatti sincronizzati.
+     * L'hub non li usa: si accettano e basta.
+     */
+    private const BUSINESS_APP_FIELDS = ['smb_message_echoes', 'history', 'smb_app_state_sync'];
+
+    /** Il cliente ha rifiutato di condividere la cronologia: non blocca nulla. */
+    private const HISTORY_DECLINED = 2593109;
+
+    /** Perché Meta ha tolto il numero all'hub, detto al ristoratore. */
+    private const DISCONNECT_REASONS = [
+        'PRIMARY_INACTIVITY' => "l'app WhatsApp Business non è stata aperta sul telefono per circa 14 giorni",
+        'COMPANION_INACTIVITY' => 'un dispositivo collegato è rimasto inattivo per circa 30 giorni',
+        'ACCOUNT_DISCONNECTED' => "l'account WhatsApp è stato scollegato o bloccato da Meta",
+        'BUSINESS_DOWNGRADE' => "il numero è passato all'app WhatsApp normale (non Business)",
+        'CHANGE_NUMBER' => 'il numero è stato cambiato nell\'app WhatsApp Business',
+        'USER_RE_REGISTERED' => 'il numero è stato registrato di nuovo su un altro telefono',
+        'PARTNER_REMOVED' => 'il collegamento con Future Plus è stato rimosso',
+        'ACCOUNT_OFFBOARDED' => 'il numero è stato spostato o registrato di nuovo su un altro telefono',
+    ];
+
     public function __construct(
         private ServiceWindow $window,
         private DeliveryService $deliveries,
@@ -44,6 +66,18 @@ class WebhookProcessor
                     if ($id = $this->templateUpdate((string) ($entry['id'] ?? ''), $field, (array) ($change['value'] ?? []))) {
                         $deliveryIds[] = $id;
                     }
+
+                    continue;
+                }
+
+                if ($field === 'account_update') {
+                    array_push($deliveryIds, ...$this->accountUpdate((string) ($entry['id'] ?? ''), (array) ($change['value'] ?? [])));
+
+                    continue;
+                }
+
+                if (in_array($field, self::BUSINESS_APP_FIELDS, true)) {
+                    $this->businessAppEvent($field, (array) ($change['value'] ?? []));
 
                     continue;
                 }
@@ -86,6 +120,148 @@ class WebhookProcessor
         }
 
         return $deliveryIds;
+    }
+
+    /**
+     * Stato del numero di un ristorante. Ci interessano solo gli eventi che lo
+     * tolgono all'hub (i promemoria devono fermarsi e il ristoratore deve
+     * saperlo) e il ricollegamento dopo un cambio di telefono.
+     *
+     * @return int[]
+     */
+    private function accountUpdate(string $entryId, array $value): array
+    {
+        $event = (string) ($value['event'] ?? '');
+
+        if (! in_array($event, ['PARTNER_REMOVED', 'ACCOUNT_OFFBOARDED', 'ACCOUNT_RECONNECTED'], true)) {
+            return [];
+        }
+
+        // Per PARTNER_* il WABA è in waba_info; negli altri eventi è entry.id.
+        $wabaId = (string) (data_get($value, 'waba_info.waba_id') ?: $entryId);
+        $accounts = $wabaId !== '' ? WaAccount::with('tenant')->where('waba_id', $wabaId)->get() : collect();
+
+        if ($accounts->isEmpty()) {
+            Log::warning('(WA Webhook) account_update per un WABA che non conosciamo', ['waba_id' => $wabaId, 'event' => $event]);
+
+            return [];
+        }
+
+        $ids = [];
+
+        foreach ($accounts as $account) {
+            $id = $event === 'ACCOUNT_RECONNECTED'
+                ? $this->reconnected($account)
+                : $this->disconnected($account, (string) (data_get($value, 'disconnection_info.reason') ?: $event), $value);
+
+            if ($id) {
+                $ids[] = $id;
+            }
+        }
+
+        return $ids;
+    }
+
+    private function disconnected(WaAccount $account, string $reason, array $value): ?int
+    {
+        if ($account->status === WaAccount::STATUS_DISCONNECTED || ! $account->tenant) {
+            return null;
+        }
+
+        $why = self::DISCONNECT_REASONS[$reason] ?? 'Meta ha scollegato il numero (' . $reason . ')';
+        $message = "Numero WhatsApp scollegato: {$why}. Ricollegalo dal gestionale per riattivare i promemoria.";
+
+        $account->update([
+            'status' => WaAccount::STATUS_DISCONNECTED,
+            'disconnected_at' => now(),
+            'disconnect_reason' => mb_substr($reason, 0, 64),
+            'last_error' => $message,
+        ]);
+
+        Log::warning('(WA Webhook) Numero scollegato da Meta', [
+            'tenant_id' => $account->tenant_id,
+            'phone_number_id' => $account->phone_number_id,
+            'reason' => $reason,
+        ]);
+
+        app(WaFailureAlertService::class)->notify('wa_account_disconnected', [
+            'tenant' => $account->tenant,
+            'error_type' => 'account_update',
+            'message' => $message,
+            'resource' => [
+                'phone_number_id' => $account->phone_number_id,
+                'display_phone' => $account->display_phone,
+                'coexistence' => $account->coexistence,
+                'event' => $value['event'] ?? null,
+                'disconnection_info' => $value['disconnection_info'] ?? null,
+            ],
+        ]);
+
+        // Il gestionale smette di mandare promemoria (e l'hub li rifiuta già:
+        // il numero non è più "active").
+        return $this->deliveries->queue($account->tenant, 'account', [
+            'connected' => false,
+            'display_phone' => $account->display_phone,
+            'reason' => $reason,
+            'message' => $message,
+        ])->id;
+    }
+
+    /**
+     * Dopo un cambio di telefono Meta manda ACCOUNT_OFFBOARDED e poi
+     * ACCOUNT_RECONNECTED: solo in quel caso il numero torna attivo da solo.
+     * Dopo PARTNER_REMOVED serve un nuovo collegamento dalla pagina.
+     */
+    private function reconnected(WaAccount $account): ?int
+    {
+        if ($account->status !== WaAccount::STATUS_DISCONNECTED
+            || $account->disconnect_reason !== 'ACCOUNT_OFFBOARDED'
+            || ! $account->tenant) {
+            return null;
+        }
+
+        $account->update([
+            'status' => WaAccount::STATUS_ACTIVE,
+            'disconnected_at' => null,
+            'disconnect_reason' => null,
+            'last_error' => null,
+        ]);
+
+        Log::info('(WA Webhook) Numero ricollegato', ['tenant_id' => $account->tenant_id, 'phone_number_id' => $account->phone_number_id]);
+
+        return $this->deliveries->queue($account->tenant, 'account', [
+            'connected' => true,
+            'display_phone' => $account->display_phone,
+            'verified_name' => $account->verified_name,
+        ])->id;
+    }
+
+    /** Si registra solo quello che serve a capire se la sincronizzazione è andata. */
+    private function businessAppEvent(string $field, array $value): void
+    {
+        $phoneNumberId = (string) data_get($value, 'metadata.phone_number_id', '');
+
+        if ($field !== 'history') {
+            return;
+        }
+
+        foreach ((array) ($value['history'] ?? []) as $chunk) {
+            foreach ((array) ($chunk['errors'] ?? []) as $error) {
+                $code = (int) data_get($error, 'code');
+
+                Log::info($code === self::HISTORY_DECLINED
+                    ? '(WA Webhook) Il ristoratore non ha condiviso la cronologia: nessun problema'
+                    : '(WA Webhook) Errore nella sincronizzazione della cronologia', [
+                    'phone_number_id' => $phoneNumberId,
+                    'code' => $code,
+                    'title' => data_get($error, 'title'),
+                ]);
+            }
+
+            if ((int) data_get($chunk, 'metadata.progress') === 100) {
+                Log::info('(WA Webhook) Cronologia sincronizzata', ['phone_number_id' => $phoneNumberId]);
+            }
+        }
     }
 
     /**

@@ -20,7 +20,8 @@ class AccountController extends Controller
             'status' => $account?->status,
             'display_phone' => $account?->display_phone,
             'verified_name' => $account?->verified_name,
-            'last_error' => $account?->status === 'error' ? $account->last_error : null,
+            'coexistence' => (bool) $account?->coexistence,
+            'last_error' => in_array($account?->status, ['error', 'disconnected'], true) ? $account->last_error : null,
         ]);
     }
 
