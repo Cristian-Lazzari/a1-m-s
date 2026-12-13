@@ -48,6 +48,13 @@ class TemplateManager
         }
 
         $this->sync($account, notify: false);
+
+        // L'avviso di orario spostato: se non riesce ora, lo ricrea la notte.
+        try {
+            app(OrderTimeTemplateManager::class)->ensure($account);
+        } catch (\Throwable $e) {
+            Log::warning('(WA Templates) Messaggio cambio orario non creato al collegamento', ['account' => $account->id, 'error' => $e->getMessage()]);
+        }
     }
 
     /**
@@ -105,6 +112,11 @@ class TemplateManager
     public function applyStatus(WaTemplate $template, string $status, ?string $category = null, ?string $reason = null): ?WaDelivery
     {
         if (! $this->updateStatus($template, $status, $category, $reason)) {
+            return null;
+        }
+
+        // Il gestionale non tiene una copia dell'avviso di orario spostato.
+        if ($template->kind === WaTemplate::KIND_ORDER_TIME) {
             return null;
         }
 
@@ -217,7 +229,7 @@ class TemplateManager
     private function settle(WaTemplate $template): void
     {
         // I messaggi promozionali non hanno una "versione in uso": ognuno vale per sé.
-        if ($template->kind === WaTemplate::KIND_MARKETING || $template->status !== WaTemplate::APPROVED || $template->current) {
+        if (in_array($template->kind, [WaTemplate::KIND_MARKETING, WaTemplate::KIND_ORDER_TIME], true) || $template->status !== WaTemplate::APPROVED || $template->current) {
             return;
         }
 

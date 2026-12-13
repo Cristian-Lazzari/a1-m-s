@@ -7,7 +7,8 @@ use Illuminate\Database\Eloquent\Model;
 /**
  * Un modello di messaggio approvato da Meta su un numero di un ristorante:
  * una versione del promemoria (kind = reminder) o un messaggio promozionale
- * delle campagne (kind = marketing).
+ * delle campagne (kind = marketing) o l'avviso di orario dell'ordine
+ * spostato (kind = order_time).
  */
 class WaTemplate extends Model
 {
@@ -19,6 +20,8 @@ class WaTemplate extends Model
 
     public const KIND_REMINDER = 'reminder';
     public const KIND_MARKETING = 'marketing';
+    /** Avviso al cliente: il locale ha spostato l'orario del suo ordine. */
+    public const KIND_ORDER_TIME = 'order_time';
 
     protected $fillable = [
         'wa_account_id',

@@ -61,4 +61,10 @@ class WaAccount extends Model
     {
         return $this->hasMany(WaTemplate::class)->where('kind', WaTemplate::KIND_MARKETING);
     }
+
+    /** L'avviso al cliente quando il locale sposta l'orario di un ordine. */
+    public function orderTimeTemplates()
+    {
+        return $this->hasMany(WaTemplate::class)->where('kind', WaTemplate::KIND_ORDER_TIME);
+    }
 }

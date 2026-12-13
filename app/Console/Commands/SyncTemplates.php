@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\WaAccount;
 use App\Models\WaTemplate;
 use App\Services\Whatsapp\MarketingTemplateManager;
+use App\Services\Whatsapp\OrderTimeTemplateManager;
 use App\Services\Whatsapp\TemplateManager;
 use Illuminate\Console\Command;
 
@@ -20,13 +21,14 @@ class SyncTemplates extends Command
 
     protected $description = 'Allinea lo stato dei template del promemoria con Meta';
 
-    public function handle(TemplateManager $templates, MarketingTemplateManager $marketing): int
+    public function handle(TemplateManager $templates, MarketingTemplateManager $marketing, OrderTimeTemplateManager $orderTime): int
     {
         $accounts = WaAccount::query()
             ->where('status', WaAccount::STATUS_ACTIVE)
             ->when(! $this->option('all'), fn ($q) => $q->where(fn ($q) => $q
                 ->whereHas('templates', fn ($t) => $t->where('status', WaTemplate::PENDING))
-                ->orWhereHas('marketingTemplates', fn ($t) => $t->where('status', WaTemplate::PENDING))))
+                ->orWhereHas('marketingTemplates', fn ($t) => $t->where('status', WaTemplate::PENDING))
+                ->orWhereHas('orderTimeTemplates', fn ($t) => $t->where('status', WaTemplate::PENDING))))
             ->get();
 
         foreach ($accounts as $account) {
@@ -41,6 +43,13 @@ class SyncTemplates extends Command
                         $marketing->notify($account, queue: true);
                     }
                 }
+                // --all (ogni notte) crea anche l'avviso di orario spostato dove manca.
+                if ($this->option('all')) {
+                    $orderTime->ensure($account);
+                } elseif ($account->orderTimeTemplates()->where('status', WaTemplate::PENDING)->exists()) {
+                    $orderTime->sync($account);
+                }
+
                 $this->line("ok  {$account->display_phone} ({$account->templates()->count()} versioni)");
             } catch (\Throwable $e) {
                 $this->error("err {$account->display_phone}: {$e->getMessage()}");
