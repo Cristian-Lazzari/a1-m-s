@@ -19,6 +19,8 @@ return [
     // Numero di piattaforma: quello che avvisa i ristoratori.
     'platform' => [
         'phone_number_id' => env('WA_PLATFORM_PHONE_NUMBER_ID'),
+        // Numero in chiaro: serve a riconoscere i nostri avvisi quando rientrano.
+        'phone' => env('WA_PLATFORM_PHONE', '390717489124'),
         'token' => env('WA_PLATFORM_TOKEN'),
     ],
 

@@ -64,6 +64,29 @@ class WebhookTest extends HubTestCase
         $this->assertTrue(WaContact::where('phone_number_id', '1111')->where('wa_id', '393331112233')->exists());
     }
 
+    public function test_our_own_alerts_coming_back_to_a_restaurant_number_do_not_loop(): void
+    {
+        Http::fake(['*' => Http::response(['success' => true])]);
+        config(['whatsapp.platform.phone' => '+39 071 748 9124']);
+        [$tenant] = $this->tenant('Uno', 'https://uno.test');
+        $this->account($tenant, '1111');
+
+        $alert = ['from' => '390717489124', 'id' => 'wamid.p1', 'type' => 'unsupported'];
+
+        $this->signedWebhook($this->change('1111', ['messages' => [$alert]]))->assertOk();
+        Http::assertNothingSent();
+
+        // Insieme a un cliente vero passa solo il cliente.
+        $this->signedWebhook($this->change('1111', ['messages' => [
+            $alert,
+            ['from' => '393331112233', 'id' => 'wamid.c9', 'type' => 'text', 'text' => ['body' => 'Ciao']],
+        ]]))->assertOk();
+
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($request) => count($request['value']['messages']) === 1
+            && $request['value']['messages'][0]['from'] === '393331112233');
+    }
+
     public function test_restaurateur_reply_goes_to_the_restaurant_that_sent_the_quoted_message(): void
     {
         Http::fake(['*' => Http::response(['success' => true])]);

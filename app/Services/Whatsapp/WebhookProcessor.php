@@ -92,6 +92,14 @@ class WebhookProcessor
                     continue;
                 }
 
+                if ($phoneNumberId !== (string) config('whatsapp.platform.phone_number_id')) {
+                    $value = $this->withoutPlatformMessages($value);
+
+                    if ($value === null) {
+                        continue;
+                    }
+                }
+
                 foreach ((array) ($value['messages'] ?? []) as $message) {
                     if (! empty($message['from'])) {
                         $this->window->touch($phoneNumberId, (string) $message['from']);
@@ -325,6 +333,27 @@ class WebhookProcessor
         }
 
         return $ids;
+    }
+
+    /**
+     * Se il ristoratore collega lo stesso numero su cui riceve i nostri avvisi
+     * (app WhatsApp Business), ogni avviso rientra come messaggio di un cliente
+     * e ne genera un altro, all'infinito: qui si scarta. Null se non resta niente.
+     */
+    private function withoutPlatformMessages(array $value): ?array
+    {
+        $platform = preg_replace('/\D+/', '', (string) config('whatsapp.platform.phone'));
+
+        if ($platform === '' || empty($value['messages'])) {
+            return $value;
+        }
+
+        $value['messages'] = array_values(array_filter(
+            (array) $value['messages'],
+            fn ($message) => (string) ($message['from'] ?? '') !== $platform,
+        ));
+
+        return $value['messages'] === [] && empty($value['statuses']) ? null : $value;
     }
 
     private function trackStatuses(string $phoneNumberId, array $statuses): void
