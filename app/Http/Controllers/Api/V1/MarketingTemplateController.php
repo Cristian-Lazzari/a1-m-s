@@ -42,8 +42,9 @@ class MarketingTemplateController extends Controller
     /**
      * POST /api/v1/marketing-templates
      * { "title": "Serata jazz", "language": "it", "body": "Ciao {nome}, ...",
-     *   "image_url": "https://.../foto.jpg", "link_text": "Scopri", "link_url": "https://db.x/api/marketing/click/",
-     *   "stop_text": "Stop promozioni" }
+     *   "image_url": "https://.../foto.jpg",
+     *   "buttons": [{ "text": "Scopri", "url": "https://db.x/api/marketing/wa/1/" }] }   (da 0 a 2 pulsanti)
+     * I gestionali non aggiornati mandano link_text, link_url e stop_text al posto di buttons.
      */
     public function store(Request $request, MarketingTemplateManager $templates): JsonResponse
     {
@@ -55,6 +56,9 @@ class MarketingTemplateController extends Controller
             'link_text' => ['nullable', 'string', 'max:100'],
             'link_url' => ['nullable', 'string', 'max:2000'],
             'stop_text' => ['nullable', 'string', 'max:100'],
+            'buttons' => ['sometimes', 'array', 'max:' . MarketingTemplate::MAX_LINKS],
+            'buttons.*.text' => ['required', 'string', 'max:100'],
+            'buttons.*.url' => ['required', 'string', 'max:2000'],
         ]);
 
         $account = $this->account($request);
@@ -72,6 +76,7 @@ class MarketingTemplateController extends Controller
             $data['link_text'] ?? null,
             $data['link_url'] ?? null,
             $data['stop_text'] ?? null,
+            $request->has('buttons') ? array_values($data['buttons'] ?? []) : null,
         );
 
         return response()->json([

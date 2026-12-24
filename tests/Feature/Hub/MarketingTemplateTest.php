@@ -73,6 +73,31 @@ class MarketingTemplateTest extends HubTestCase
         $this->withToken($key)->getJson('/api/v1/marketing-templates')->assertJsonCount(1, 'templates');
     }
 
+    public function test_two_configurable_buttons_replace_the_stop_button(): void
+    {
+        [$tenant, $key] = $this->tenant();
+        $this->account($tenant, '776');
+        Http::fake(['graph.facebook.com/*/w776/message_templates' => Http::response(['id' => 'm-2', 'status' => 'PENDING'])]);
+        $send = fn (array $buttons) => $this->withToken($key)->postJson('/api/v1/marketing-templates', [
+            'title' => 'Jazz', 'language' => 'it', 'body' => 'Ciao, giovedì jazz.', 'buttons' => $buttons,
+        ]);
+        $button = fn (string $text, int $n) => ['text' => $text, 'url' => "https://trattoria.test/api/marketing/wa/{$n}/"];
+
+        $send([$button('Ordina', 1), $button('ordina ', 2)])->assertStatus(422)->assertJsonPath('errors.0', 'I due pulsanti devono avere un testo diverso.');
+        $send([$button('A', 1), $button('B', 2), $button('C', 3)])->assertStatus(422);
+        Http::assertNothingSent();
+
+        $send([$button('Ordina ora', 1), $button('Prenota ora', 2)])->assertOk()->assertJsonCount(2, 'template.buttons')->assertJsonPath('template.buttons.1.type', 'URL');
+        Http::assertSent(fn ($r) => collect($r['components'])->firstWhere('type', 'BUTTONS')['buttons'] === [
+            ['type' => 'URL', 'text' => 'Ordina ora', 'url' => 'https://trattoria.test/api/marketing/wa/1/{{1}}', 'example' => ['https://trattoria.test/api/marketing/wa/1/esempio']],
+            ['type' => 'URL', 'text' => 'Prenota ora', 'url' => 'https://trattoria.test/api/marketing/wa/2/{{1}}', 'example' => ['https://trattoria.test/api/marketing/wa/2/esempio']],
+        ]);
+
+        // Senza pulsanti il messaggio è solo testo.
+        $send([])->assertOk()->assertJsonCount(0, 'template.buttons');
+        Http::assertSent(fn ($r) => collect($r['components'])->pluck('type')->all() === ['BODY']);
+    }
+
     public function test_invalid_text_never_reaches_meta(): void
     {
         [$tenant, $key] = $this->tenant();

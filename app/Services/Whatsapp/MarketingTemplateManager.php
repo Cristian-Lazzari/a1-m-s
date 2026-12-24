@@ -29,26 +29,34 @@ class MarketingTemplateManager
     }
 
     /**
+     * @param  ?array<int, array{text: string, url: string}> $links  i pulsanti scelti dal ristoratore;
+     *         null = gestionale non aggiornato: un link e il pulsante per non ricevere più promozioni
      * @return array{ok: bool, errors: string[], template: ?WaTemplate}
      */
-    public function propose(WaAccount $account, string $title, string $language, string $body, ?string $imageUrl, ?string $linkText, ?string $linkUrl, ?string $stopText): array
+    public function propose(WaAccount $account, string $title, string $language, string $body, ?string $imageUrl, ?string $linkText, ?string $linkUrl, ?string $stopText, ?array $links = null): array
     {
         $linkText = filled($linkText) ? $linkText : null;
         $linkUrl = $linkText !== null ? $linkUrl : null;
         $stopText = filled($stopText) ? trim($stopText) : MarketingTemplate::DEFAULT_STOP[$language];
 
-        $errors = MarketingTemplate::validate($body, $linkText, $linkUrl, $stopText);
+        $errors = $links === null
+            ? MarketingTemplate::validate($body, $linkText, $linkUrl, $stopText)
+            : MarketingTemplate::validateLinks($body, $links);
 
         if ($errors !== []) {
             return ['ok' => false, 'errors' => $errors, 'template' => null];
         }
+
+        $buttons = $links === null
+            ? MarketingTemplate::buttons($linkText, $linkUrl, $stopText)
+            : MarketingTemplate::linkButtons($links);
 
         try {
             $handle = $imageUrl ? $this->uploadImage($imageUrl, $account->token) : null;
             $name = $this->nextName($account, $title, $language);
             $created = $this->meta->createTemplate(
                 $account->waba_id,
-                MarketingTemplate::definition($name, $language, $body, $handle, $linkText, $linkUrl, $stopText),
+                MarketingTemplate::build($name, $language, $body, $handle, $buttons),
                 $account->token,
             );
         } catch (MetaGraphException|MarketingImageException $e) {
@@ -67,7 +75,7 @@ class MarketingTemplateManager
             'body' => $body,
             'header' => $handle ? ['type' => 'IMAGE'] : null,
             'params' => ReminderTemplate::params($body),
-            'buttons' => MarketingTemplate::buttons($linkText, $linkUrl, $stopText),
+            'buttons' => $buttons,
         ]);
 
         return ['ok' => true, 'errors' => [], 'template' => $template];
